@@ -3,38 +3,88 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Weather App</title>
+<title>Weather App — Powered by AiraMap</title>
 <style>
-  :root { color-scheme: light dark; --bg:#dcebf5; --card:#fff; --text:#14324a; --accent:#0b66a8; --on:#fff; }
+  :root { color-scheme: light dark; --bg:#dcebf5; --card:#fff; --text:#14324a; --accent:#0b66a8; --on:#fff; --muted:rgba(20,50,74,.68); --border:rgba(11,102,168,.2); --hover:rgba(11,102,168,.1); }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0e1f2e; --card:#183247; --text:#e8f2fa; --accent:#8cc8f0; --on:#0e1f2e; }
+    :root { --bg:#0e1f2e; --card:#183247; --text:#e8f2fa; --accent:#8cc8f0; --on:#0e1f2e; --muted:rgba(232,242,250,.72); --border:rgba(140,200,240,.22); --hover:rgba(140,200,240,.14); }
   }
+  * { box-sizing:border-box; }
   body { margin:0; padding:24px 16px; background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; }
-  main { max-width:380px; margin:auto; background:var(--card); border-radius:16px; padding:24px; }
+  main { max-width:520px; margin:auto; background:var(--card); border-radius:16px; padding:24px; box-shadow:0 12px 32px rgba(0,0,0,.08); }
+  h1 { margin:0 0 16px; }
+  .search-wrap { position:relative; }
   form { display:flex; gap:8px; }
   input, button { font:inherit; padding:10px 12px; border-radius:8px; border:2px solid var(--accent); }
   input { flex:1; min-width:0; background:transparent; color:inherit; }
-  button { background:var(--accent); color:var(--on); cursor:pointer; }
-  #temp { font-size:4rem; margin:8px 0; }
+  button { background:var(--accent); color:var(--on); cursor:pointer; font-weight:600; }
+  .suggestions {
+    display:none; position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:20;
+    background:var(--card); border:1px solid var(--border); border-radius:10px;
+    box-shadow:0 10px 24px rgba(0,0,0,.14); max-height:240px; overflow-y:auto;
+  }
+  .suggestions.open { display:block; }
+  .suggestion-item {
+    width:100%; text-align:left; border:0; border-bottom:1px solid var(--border); border-radius:0;
+    background:transparent; color:var(--text); padding:10px 12px; cursor:pointer; display:flex;
+    justify-content:space-between; align-items:center; gap:8px; font-weight:400;
+  }
+  .suggestion-item:last-child { border-bottom:0; }
+  .suggestion-item:hover, .suggestion-item:focus-visible { background:var(--hover); outline:none; }
+  .suggestion-sub { font-size:.82rem; color:var(--muted); }
+  #temp { font-size:4rem; margin:8px 0; font-weight:700; }
+  #map-section { display:none; margin-top:16px; }
+  #map-section.visible { display:block; }
+  .map-box {
+    position:relative; width:100%; height:300px; border-radius:12px; overflow:hidden;
+    border:1px solid var(--border); background:var(--bg);
+  }
+  #airamap-frame { width:100%; height:100%; border:0; display:block; }
+  .powered-badge {
+    position:absolute; right:10px; bottom:10px; z-index:10;
+    background:rgba(14,31,46,.86); color:#fff; text-decoration:none;
+    font-size:.75rem; font-weight:600; padding:5px 10px; border-radius:999px;
+    backdrop-filter:blur(6px); border:1px solid rgba(255,255,255,.18);
+  }
+  .powered-badge:hover { opacity:.92; }
+  .footer-note { display:block; margin-top:16px; }
   small a { color:inherit; }
 </style>
 </head>
 <body>
 <main>
   <h1>Weather</h1>
-  <form id="form">
-    <input id="city" placeholder="City name, e.g. Kochi" aria-label="City name" required>
-    <button>Search</button>
-  </form>
+  <div class="search-wrap">
+    <form id="form" autocomplete="off">
+      <input id="city" placeholder="City name, e.g. Kochi" aria-label="City name" aria-autocomplete="list" aria-controls="suggestions" required>
+      <button type="submit">Search</button>
+    </form>
+    <div id="suggestions" class="suggestions" role="listbox" aria-label="Place suggestions"></div>
+  </div>
+
   <div id="result" aria-live="polite">
     <h2 id="place"></h2>
     <p id="temp"></p>
     <p id="details"></p>
   </div>
-  <small><a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></small>
+
+  <section id="map-section" aria-label="Location Map">
+    <div class="map-box">
+      <iframe id="airamap-frame" title="AiraMap Location View" loading="lazy"></iframe>
+      <a id="powered-link" class="powered-badge" href="https://airamaps.vercel.app" target="_blank" rel="noopener noreferrer">Powered by AiraMap</a>
+    </div>
+  </section>
+
+  <small class="footer-note">
+    <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a> ·
+    <a href="https://airamaps.vercel.app/" target="_blank" rel="noopener noreferrer">Map by AiraMap</a>
+  </small>
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const AIRAMAP_ORIGIN = "https://airamaps.vercel.app";
+let debounceTimer = null;
+let mapLoaded = false;
 
 // Turn Open-Meteo's weather code into words
 function describe(code) {
@@ -54,29 +104,122 @@ async function getJSON(url) {
   return res.json();
 }
 
+function hideSuggestions() {
+  $("suggestions").classList.remove("open");
+  $("suggestions").innerHTML = "";
+}
+
+function formatPlaceLabel(item) {
+  return [item.name, item.admin1, item.country].filter(Boolean).join(", ");
+}
+
+function focusAiraMap(lat, lng, label) {
+  const section = $("map-section");
+  const frame = $("airamap-frame");
+  const fullUrl = `${AIRAMAP_ORIGIN}/?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&q=${encodeURIComponent(label)}`;
+  const embedUrl = `${fullUrl}&embed=1&zoom=11`;
+
+  section.classList.add("visible");
+  $("powered-link").href = fullUrl;
+
+  if (!mapLoaded || !frame.src) {
+    frame.onload = () => { mapLoaded = true; };
+    frame.src = embedUrl;
+  } else if (frame.contentWindow) {
+    frame.contentWindow.postMessage(
+      { type: "AIRAMAP_FOCUS", lat, lng, q: label, zoom: 11 },
+      AIRAMAP_ORIGIN
+    );
+  }
+}
+
+async function loadWeatherForPlace(item) {
+  const label = item.country ? `${item.name}, ${item.country}` : item.name;
+  $("city").value = item.name;
+  hideSuggestions();
+  $("place").textContent = "Loading...";
+  $("temp").textContent = $("details").textContent = "";
+
+  // Focus AiraMap immediately on place selection
+  focusAiraMap(item.latitude, item.longitude, label);
+
+  try {
+    const data = await getJSON(
+      `https://api.open-meteo.com/v1/forecast?latitude=${item.latitude}&longitude=${item.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`
+    );
+    const now = data.current;
+    $("place").textContent = label;
+    $("temp").textContent = `${Math.round(now.temperature_2m)}°C`;
+    $("details").textContent = `${describe(now.weather_code)}. Humidity ${now.relative_humidity_2m}%. Wind ${now.wind_speed_10m} km/h.`;
+  } catch {
+    $("place").textContent = "Could not load the weather. Check your internet and try again.";
+  }
+}
+
+$("city").addEventListener("input", () => {
+  clearTimeout(debounceTimer);
+  const query = $("city").value.trim();
+  if (query.length < 2) {
+    hideSuggestions();
+    return;
+  }
+
+  debounceTimer = setTimeout(async () => {
+    try {
+      const geo = await getJSON(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6`
+      );
+      const box = $("suggestions");
+      box.innerHTML = "";
+      if (!geo.results || geo.results.length === 0) {
+        hideSuggestions();
+        return;
+      }
+
+      geo.results.forEach(item => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "suggestion-item";
+        btn.setAttribute("role", "option");
+
+        const title = document.createElement("span");
+        title.textContent = item.name;
+
+        const sub = document.createElement("span");
+        sub.className = "suggestion-sub";
+        sub.textContent = [item.admin1, item.country].filter(Boolean).join(", ");
+
+        btn.append(title, sub);
+        btn.addEventListener("click", () => loadWeatherForPlace(item));
+        box.appendChild(btn);
+      });
+      box.classList.add("open");
+    } catch {
+      hideSuggestions();
+    }
+  }, 250);
+});
+
+document.addEventListener("click", event => {
+  if (!event.target.closest(".search-wrap")) {
+    hideSuggestions();
+  }
+});
+
 $("form").addEventListener("submit", async event => {
   event.preventDefault();
+  hideSuggestions();
   $("place").textContent = "Loading...";
   $("temp").textContent = $("details").textContent = "";
 
   try {
-    // Step 1: find the city's latitude and longitude
     const name = encodeURIComponent($("city").value.trim());
     const geo = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${name}&count=1`);
-    if (!geo.results) {
+    if (!geo.results || geo.results.length === 0) {
       $("place").textContent = "City not found. Check the spelling.";
       return;
     }
-    const { latitude, longitude, name: city, country } = geo.results[0];
-
-    // Step 2: get the weather for that point
-    const data = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`);
-    const now = data.current;
-
-    // Step 3: show it on the page
-    $("place").textContent = country ? `${city}, ${country}` : city;
-    $("temp").textContent = `${Math.round(now.temperature_2m)}°C`;
-    $("details").textContent = `${describe(now.weather_code)}. Humidity ${now.relative_humidity_2m}%. Wind ${now.wind_speed_10m} km/h.`;
+    await loadWeatherForPlace(geo.results[0]);
   } catch {
     $("place").textContent = "Could not load the weather. Check your internet and try again.";
   }

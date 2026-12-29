@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather App</title>
+<style>
+  :root { color-scheme: light dark; --bg:#dcebf5; --card:#fff; --text:#14324a; --accent:#0b66a8; --on:#fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1f2e; --card:#183247; --text:#e8f2fa; --accent:#8cc8f0; --on:#0e1f2e; }
+  }
+  body { margin:0; padding:24px 16px; background:var(--bg); color:var(--text); font-family:system-ui,sans-serif; }
+  main { max-width:380px; margin:auto; background:var(--card); border-radius:16px; padding:24px; }
+  form { display:flex; gap:8px; }
+  input, button { font:inherit; padding:10px 12px; border-radius:8px; border:2px solid var(--accent); }
+  input { flex:1; min-width:0; background:transparent; color:inherit; }
+  button { background:var(--accent); color:var(--on); cursor:pointer; }
+  #temp { font-size:4rem; margin:8px 0; }
+  small a { color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Weather</h1>
+  <form id="form">
+    <input id="city" placeholder="City name, e.g. Kochi" aria-label="City name" required>
+    <button>Search</button>
+  </form>
+  <div id="result" aria-live="polite">
+    <h2 id="place"></h2>
+    <p id="temp"></p>
+    <p id="details"></p>
+  </div>
+  <small><a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></small>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+
+// Turn Open-Meteo's weather code into words
+function describe(code) {
+  if (code === 0) return "Clear sky";
+  if (code <= 3) return "Cloudy";
+  if (code <= 48) return "Fog";
+  if (code <= 67) return "Rain";
+  if (code <= 77) return "Snow";
+  if (code <= 82) return "Rain showers";
+  if (code <= 86) return "Snow showers";
+  return "Thunderstorm";
+}
+
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("Request failed");
+  return res.json();
+}
+
+$("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("place").textContent = "Loading...";
+  $("temp").textContent = $("details").textContent = "";
+
+  try {
+    // Step 1: find the city's latitude and longitude
+    const name = encodeURIComponent($("city").value.trim());
+    const geo = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${name}&count=1`);
+    if (!geo.results) {
+      $("place").textContent = "City not found. Check the spelling.";
+      return;
+    }
+    const { latitude, longitude, name: city, country } = geo.results[0];
+
+    // Step 2: get the weather for that point
+    const data = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code`);
+    const now = data.current;
+
+    // Step 3: show it on the page
+    $("place").textContent = country ? `${city}, ${country}` : city;
+    $("temp").textContent = `${Math.round(now.temperature_2m)}°C`;
+    $("details").textContent = `${describe(now.weather_code)}. Humidity ${now.relative_humidity_2m}%. Wind ${now.wind_speed_10m} km/h.`;
+  } catch {
+    $("place").textContent = "Could not load the weather. Check your internet and try again.";
+  }
+});
+</script>
+</body>
+</html>
